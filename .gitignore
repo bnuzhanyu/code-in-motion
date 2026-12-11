@@ -1,0 +1,24 @@
+# Python-generated files
+__pycache__/
+*.py[cod]
+build/
+dist/
+wheels/
+*.egg-info
+
+# Virtual environments
+.venv/
+.uv-cache/
+
+# Manim renders, audio/video outputs, and TTS caches (regenerable, large binaries)
+media/
+output/
+assets/tts/
+
+# Secrets & OS files
+.env
+.env.*
+.DS_Store
+
+# Compiled C++ scratch binaries
+*.out
