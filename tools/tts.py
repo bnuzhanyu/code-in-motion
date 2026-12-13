@@ -4,7 +4,7 @@
     MANIM_TTS_ENGINE     : edge（默认）| volc | deepseek
     MANIM_TTS_VOICE      : 音色 ID（默认 zh-CN-XiaoxiaoNeural）
     MANIM_VOLC_RESOURCE  : 火山引擎 Resource ID（默认 seed-tts-2.0）
-    MANIM_TTS_DIR        : TTS 缓存目录（默认 <repo>/assets/tts）
+    MANIM_TTS_DIR        : TTS 缓存目录（未指定选题时使用 <repo>/output/_shared/assets/tts）
     VOLC_API_KEY         : 火山引擎 API Key（也可放 .env 或 ~/.env/keys）
     DEEPSEEK_API_KEY     : DeepSeek API Key（也可放 .env 或 ~/.env/keys）
 """
@@ -18,6 +18,7 @@ import os
 import subprocess
 import time
 import urllib.request
+import wave
 from pathlib import Path
 from typing import Iterable
 
@@ -45,7 +46,7 @@ def _env(name: str, default: str = "") -> str:
 
 
 def get_tts_dir() -> Path:
-    return Path(_env("MANIM_TTS_DIR", default=str(REPO_ROOT / "assets" / "tts")))
+    return Path(_env("MANIM_TTS_DIR", default=str(REPO_ROOT / "output" / "_shared" / "assets" / "tts")))
 
 
 def _load_key(name: str) -> str:
@@ -142,7 +143,7 @@ def _synth_deepseek(text: str, out_path: Path, voice: str) -> None:
     out_path.write_bytes(data)
 
 
-def tts(text: str) -> tuple[Path, float]:
+def tts(text: str, *, tempo: float = 1.0) -> tuple[Path, float]:
     """合成语音并按内容哈希缓存，返回 (音频路径, 时长秒)。"""
     tts_dir = get_tts_dir()
     tts_dir.mkdir(parents=True, exist_ok=True)
@@ -191,4 +192,16 @@ def tts(text: str) -> tuple[Path, float]:
                        ensure_ascii=False),
             encoding="utf-8",
         )
-    return audio, json.loads(meta.read_text(encoding="utf-8"))["duration"]
+    if tempo == 1.0:
+        return audio, json.loads(meta.read_text(encoding="utf-8"))["duration"]
+    # 在排动画和字幕时间轴前调速，保留原音高和原始合成缓存。
+    paced = audio.with_suffix(f".{tempo:g}x.wav")
+    if not paced.exists():
+        tmp = paced.with_suffix(f".{os.getpid()}.tmp.wav")
+        subprocess.run([
+            "ffmpeg", "-v", "error", "-y", "-i", str(audio),
+            "-af", f"atempo={tempo}", str(tmp),
+        ], check=True)
+        tmp.replace(paced)
+    with wave.open(str(paced), "rb") as f:
+        return paced, f.getnframes() / f.getframerate()

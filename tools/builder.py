@@ -18,10 +18,11 @@ import subprocess
 import sys
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
-from typing import Sequence
+from typing import Callable, Sequence
 
 from tools.tts import REPO_ROOT
 
+MusicRenderer = Callable[[Path, dict[str, float]], Path]
 QDIR = {"l": "480p15", "m": "720p30", "h": "1080p60", "k": "2160p60"}
 
 
@@ -95,19 +96,25 @@ def build_video(
     no_burn_subs: bool = False,
     jobs: int = 3,
     out_dir: Path | None = None,
+    artifact_dir: Path | None = None,
     tts_engine: str | None = None,
     tts_voice: str | None = None,
     volc_resource: str | None = None,
     chapters: dict[str, str] | None = None,
+    embed_navigation: bool = False,
+    music: MusicRenderer | None = None,
 ) -> None:
     app_dir = app_dir.resolve()
     scene_file = scene_file.resolve()
-    default_out = app_dir / "output"
+    # 指定统一产物目录时，Manim 分段、构建缓存和成片均放在该目录下。
+    work_dir = artifact_dir.resolve() if artifact_dir is not None else app_dir
+    default_out = work_dir if artifact_dir is not None else app_dir / "output"
     target_out = out_dir if out_dir is not None else default_out
     if not target_out.is_absolute():
         target_out = app_dir / target_out
 
-    subs_dir = app_dir / "build" / ("subs" if target_out == default_out else f"subs_{target_out.name}")
+    build_dir = work_dir / "build"
+    subs_dir = build_dir / ("subs" if target_out == default_out else f"subs_{target_out.name}")
     extra_env: dict[str, str] = {"MANIM_SUBS_DIR": str(subs_dir)}
     if tts_engine:
         extra_env["MANIM_TTS_ENGINE"] = tts_engine
@@ -120,21 +127,21 @@ def build_video(
         with ThreadPoolExecutor(jobs) as ex:
             list(
                 ex.map(
-                    lambda s: _render_scene(s, scene_file, app_dir, q, no_burn_subs, extra_env),
+                    lambda s: _render_scene(s, scene_file, work_dir, q, no_burn_subs, extra_env),
                     scenes,
                 )
             )
 
     stem = scene_file.stem
-    media_dir = app_dir / "media" / "videos" / stem / QDIR[q]
+    media_dir = work_dir / "media" / "videos" / stem / QDIR[q]
     vids = [media_dir / f"{s}.mp4" for s in scenes]
     wavs = [media_dir / f"{s}.wav" for s in scenes]
     vdurs = [_stream_duration(v, "v:0") for v in vids]
     target_out.mkdir(parents=True, exist_ok=True)
-    (app_dir / "build").mkdir(parents=True, exist_ok=True)
+    build_dir.mkdir(parents=True, exist_ok=True)
 
     # 1) 独立纯视频轨（无损流拷贝拼接）
-    lst = app_dir / "build" / "concat.txt"
+    lst = build_dir / "concat.txt"
     lst.write_text("".join(f"file '{v}'\n" for v in vids), encoding="utf-8")
     video_only = target_out / f"{name}_video.mp4"
     _run([
@@ -152,14 +159,24 @@ def build_video(
             f"[{idx}:a]aresample=48000,apad=whole_dur={d:.6f},atrim=0:{d:.6f},asetpts=PTS-STARTPTS[a{idx}]"
         )
     concat_in = "".join(f"[a{idx}]" for idx in range(len(scenes)))
-    flt.append(f"{concat_in}concat=n={len(scenes)}:v=0:a=1[aout]")
+    flt.append(f"{concat_in}concat=n={len(scenes)}:v=0:a=1[voice]")
+    output_audio = "[voice]"
+    if music:
+        backing = music(subs_dir, dict(zip(scenes, vdurs)))
+        inputs += ["-i", str(backing)]
+        flt += [
+            "[voice]pan=stereo|c0=c0|c1=c0[narration]",
+            f"[{len(scenes)}:a]aresample=48000[backing]",
+            "[narration][backing]amix=inputs=2:duration=first:normalize=0[mix]",
+        ]
+        output_audio = "[mix]"
     filter_str = ";".join(flt)
 
     audio_m4a = target_out / f"{name}_audio.m4a"
     audio_mp3 = target_out / f"{name}_audio.mp3"
     _run([
         "ffmpeg", "-y", "-loglevel", "error", *inputs,
-        "-filter_complex", filter_str, "-map", "[aout]",
+        "-filter_complex", filter_str, "-map", output_audio,
         "-c:a", "aac", "-b:a", "192k", audio_m4a,
     ])
     _run([
@@ -169,9 +186,11 @@ def build_video(
 
     # 3) 独立字幕文件 + 章节时间戳：用每段视频轨的精确时长做时间轴偏移
     lines, chap_lines, n, offset = [], [], 1, 0.0
+    chapter_times = []
     for s, d in zip(scenes, vdurs):
         if chapters and s in chapters:
             chap_lines.append(f"{_chapter_time(offset)} {chapters[s]}")
+            chapter_times.append((offset, chapters[s]))
         cues = json.loads((subs_dir / f"{s}.json").read_text(encoding="utf-8"))["cues"]
         for c in cues:
             lines.append(
@@ -187,11 +206,28 @@ def build_video(
 
     # 4) 合成完整成片（视频轨 + 对齐后的音轨）
     full = target_out / f"{name}.mp4"
+    streams = ["-i", video_only, "-i", audio_m4a]
+    mapping = ["-map", "0:v:0", "-map", "1:a:0", "-c", "copy"]
+    if embed_navigation and chapter_times:
+        metadata = [";FFMETADATA1"]
+        ends = [start for start, _ in chapter_times[1:]] + [offset]
+        for (start, title), end in zip(chapter_times, ends):
+            for char in "\\=;#\n":
+                title = title.replace(char, "\\" + char)
+            metadata.extend(["[CHAPTER]", "TIMEBASE=1/1000", f"START={round(start*1000)}",
+                             f"END={round(end*1000)}", f"title={title}"])
+        meta_path = subs_dir / "chapters.ffmeta"
+        meta_path.write_text("\n".join(metadata) + "\n", encoding="utf-8")
+        streams.extend(["-i", meta_path])
+        mapping.extend(["-map_chapters", "2"])
+    if embed_navigation and no_burn_subs and lines:
+        subtitle_index = len(streams) // 2
+        streams.extend(["-i", srt_file])
+        mapping.extend(["-map", f"{subtitle_index}:s:0", "-c:s", "mov_text",
+                        "-metadata:s:s:0", "language=zho", "-disposition:s:0", "default"])
     _run([
         "ffmpeg", "-y", "-loglevel", "error",
-        "-i", video_only, "-i", audio_m4a,
-        "-map", "0:v:0", "-map", "1:a:0",
-        "-c", "copy", full,
+        *streams, *mapping, full,
     ])
     print(f"done: {target_out}  total {offset:.1f}s, {n - 1} cues")
 
@@ -202,14 +238,17 @@ def build_cli(
     scenes: Sequence[str],
     scene_file: Path,
     app_dir: Path,
+    artifact_dir: Path | None = None,
     chapters: dict[str, str] | None = None,
+    embed_navigation: bool = False,
+    music: MusicRenderer | None = None,
 ) -> None:
     ap = argparse.ArgumentParser(description=f"构建 {name} 讲解视频")
     ap.add_argument("-q", default="m", choices=list(QDIR), help="画质: l=480p15, m=720p30, h=1080p60, k=2160p60")
     ap.add_argument("--skip-render", action="store_true", help="跳过 Manim 渲染，直接拼接已有分段")
-    ap.add_argument("--no-burn-subs", action="store_true", help="不在画面中烧录字幕（仅输出独立 .srt）")
+    ap.add_argument("--no-burn-subs", action="store_true", help="输出独立 SRT，字幕不烧录到画面中")
     ap.add_argument("-j", type=int, default=3, help="并行渲染场景数")
-    ap.add_argument("--out-dir", default=None, help="输出目录（默认 <app>/output/）")
+    ap.add_argument("--out-dir", default=None, help=f"输出目录（默认 {artifact_dir or app_dir / 'output'}）")
     ap.add_argument("--tts-engine", default=None, choices=["edge", "volc", "deepseek"], help="TTS 引擎")
     ap.add_argument("--tts-voice", default=None, help="TTS 音色 ID")
     ap.add_argument("--volc-resource", default=None, help="火山引擎 Resource ID（默认 seed-tts-2.0）")
@@ -220,6 +259,7 @@ def build_cli(
         scenes=scenes,
         scene_file=scene_file,
         app_dir=app_dir,
+        artifact_dir=artifact_dir,
         q=args.q,
         skip_render=args.skip_render,
         no_burn_subs=args.no_burn_subs,
@@ -229,4 +269,6 @@ def build_cli(
         tts_voice=args.tts_voice,
         volc_resource=args.volc_resource,
         chapters=chapters,
+        embed_navigation=embed_navigation,
+        music=music,
     )

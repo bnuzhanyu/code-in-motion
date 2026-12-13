@@ -10,8 +10,6 @@ apps/algorithm/josephus/
 ├── video_intro.md                       # B 站视频标题、简介与精准分段时间戳
 ├── build.py                             # 构建入口（调用 tools.builder）
 ├── scenes.py                            # 全部 7 个 Manim 讲解场景
-├── subtitles/
-│   └── josephus.srt                     # 成片字幕文件（可直接上传 B 站 CC 字幕）
 └── solutions/                           # 3 个核心场景对应的 C++ 题解
     ├── luogu_p8671_recurrence.cpp       # 场景一：通用递推 O(N)
     ├── hdu_3089_jump.cpp                # 场景二：跳步加速 O(k log N)
@@ -28,10 +26,12 @@ apps/algorithm/josephus/
 
 ## 本地渲染
 
+成片、配套字幕和章节表保存在仓库根目录的 `output/josephus/`。单独渲染的场景写入其中的 `media/`，字幕时间轴和构建日志写入 `build/`，配音缓存写入 `assets/tts/`。仓库原有的[旧版字幕](../../../output/josephus/assets/subtitles/josephus.srt)对应较早的配音版本。
+
 在仓库根目录执行：
 
 ```bash
-# 渲染全部 7 个场景并拼接输出到 apps/algorithm/josephus/output/（默认 720p30）
+# 渲染全部 7 个场景并拼接输出到 output/josephus/（默认 720p30）
 uv run python apps/algorithm/josephus/build.py -q m
 
 # 渲染 1080p60 成片
@@ -41,5 +41,5 @@ uv run python apps/algorithm/josephus/build.py -q h
 uv run manim -ql apps/algorithm/josephus/scenes.py S1bCaseK2
 
 # 使用火山引擎 TTS（需配置 VOLC_API_KEY）
-uv run python apps/algorithm/josephus/build.py -q m --tts-engine volc --tts-voice <speaker_id> --out-dir output/volc
+uv run python apps/algorithm/josephus/build.py -q m --tts-engine volc --tts-voice <speaker_id> --out-dir "$PWD/output/josephus/volc"
 ```

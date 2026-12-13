@@ -39,9 +39,10 @@ CHAPTERS = {
 
 if __name__ == "__main__":
     build_cli(
-        name="josephus",
+        name=APP_DIR.name,
         scenes=SCENES,
         scene_file=APP_DIR / "scenes.py",
         app_dir=APP_DIR,
+        artifact_dir=REPO_ROOT / "output" / APP_DIR.name,
         chapters=CHAPTERS,
     )

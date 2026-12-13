@@ -15,6 +15,16 @@ media/
 output/
 assets/tts/
 
+# Keep source assets under each topic while ignoring renders and caches.
+!/output/
+/output/**
+!/output/*/
+!/output/*/assets/
+!/output/egg_drop/assets/bilibili/
+!/output/egg_drop/assets/bilibili/triple.png
+!/output/josephus/assets/subtitles/
+!/output/josephus/assets/subtitles/josephus.srt
+
 # Secrets & OS files
 .env
 .env.*

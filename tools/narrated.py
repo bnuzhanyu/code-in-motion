@@ -24,12 +24,21 @@ from manim import (
     SurroundingRectangle,
     Text,
     VGroup,
+    config,
 )
 
 from tools.tts import REPO_ROOT, register_tts_fixes, tts  # noqa: F401
 
 GAP = 0.35  # 每句话之后的默认停顿（秒）
 FONT = "PingFang SC"
+
+
+def configure_output(output: Path) -> None:
+    """让单独渲染与完整构建共用选题目录，保留显式指定的路径。"""
+    if Path(config.media_dir) == Path("media"):
+        config.media_dir = str(output / "media")
+    os.environ.setdefault("MANIM_TTS_DIR", str(output / "assets/tts"))
+    os.environ.setdefault("MANIM_SUBS_DIR", str(output / "build/subs"))
 
 
 def _get_subs_dir() -> Path:
@@ -57,6 +66,7 @@ def wrap_sub(text: str, width: int = 34) -> str:
 
 class NarratedScene(Scene):
     sub_font_size = 28
+    speech_tempo = 1.0
 
     def setup(self):
         super().setup()
@@ -95,7 +105,7 @@ class NarratedScene(Scene):
     # ---------- 配音 ----------
     @contextmanager
     def voice(self, spoken: str, sub: str | None = None, gap: float = GAP):
-        path, dur = tts(spoken)
+        path, dur = tts(spoken, tempo=self.speech_tempo)
         start = self.renderer.time
         # Manim CE 的 CairoRenderer.play() 命中局部动画缓存后会把 skip_animations 留为 True，
         # 导致紧跟其后的 self.add_sound() 被静默跳过；改为仅按 _original_skipping_status 判断。

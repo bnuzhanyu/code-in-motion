@@ -10,14 +10,16 @@ from pathlib import Path
 
 import numpy as np
 
-REPO_ROOT = Path(__file__).resolve().parents[3]
+APP_DIR = Path(__file__).resolve().parent
+REPO_ROOT = APP_DIR.parents[2]
 if str(REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(REPO_ROOT))
 
 from manim import *  # noqa: E402,F403
 
-from tools.narrated import FONT, NarratedScene, register_tts_fixes  # noqa: E402
+from tools.narrated import FONT, NarratedScene, configure_output, register_tts_fixes  # noqa: E402
 
+configure_output(REPO_ROOT / "output" / APP_DIR.name)
 register_tts_fixes("edge", [("报数", "报树")])  # 避免 edge-tts 把名词“报数”(bào shù) 误读成 3 声
 
 config.background_color = "#14171f"
