@@ -1,0 +1,5 @@
+numpy>=2.1
+Pillow>=10
+scipy>=1.13
+av>=14
+pycairo>=1.26
