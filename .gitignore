@@ -32,3 +32,8 @@ assets/tts/
 
 # Compiled C++ scratch binaries
 *.out
+
+# Local BPE reference and archived edits. The current source lives in apps/ai/bpe/.
+/apps/ai/bpe-gemini/
+/apps/ai/bpe_v[1-5]/
+/output/bpe-gemini/
